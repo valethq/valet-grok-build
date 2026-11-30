@@ -1,0 +1,21 @@
+{
+  "name": "valet-grok-build",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "inference@1 agent provider grok-build over grok agent stdio (ACP).",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "lint": "biome check .",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@valethq/sdk": "0.6.5"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.7",
+    "@types/bun": "^1.4.4",
+    "typescript": "^7.0.2"
+  },
+  "license": "AGPL-3.0-only"
+}
