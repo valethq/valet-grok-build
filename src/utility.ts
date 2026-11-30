@@ -20,7 +20,6 @@ export function createUtility(ctx: PluginContext<GrokBuildConfig>, client: AcpCl
       const meta = gateMeta();
       const created = await client.request("session/new", { cwd, mcpServers: [], _meta: meta });
       const id = String(created.sessionId);
-      client.guard(id, async () => "side jobs run without tools");
       const session = new GrokSession({
         client,
         id,
@@ -34,6 +33,8 @@ export function createUtility(ctx: PluginContext<GrokBuildConfig>, client: AcpCl
         reseeded: false,
         log: ctx.log,
         blobPath: (blobId) => ctx.store.blobs.path(blobId),
+        guard: async () => "side jobs run without tools",
+        onNewId: () => {},
         onClose: () => {},
       });
       try {

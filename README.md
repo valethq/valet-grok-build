@@ -11,7 +11,7 @@ Sign in once with `grok login` (`grok login --device-auth` over SSH). The plugin
 ## How it works
 
 - One long-lived `grok --no-auto-update agent stdio` child serves every session, with `GROK_DISABLE_AUTOUPDATER=1`. If it exits, the turn in flight finishes with an error and the next one starts a new child (with backoff) and resumes the session.
-- `open()` creates a grok session (`session/new`) or reattaches one (`session/resume`, which does not replay history). The grok session id is stored as `resumeId`. A resume that fails reseeds with a fresh session, so valet sends the preamble again.
+- `open()` creates a grok session (`session/new`) or reattaches one (`session/resume`, which does not replay history). The grok session id is stored as `resumeId`. A resume that fails reseeds with a fresh session, so valet sends the preamble again. If grok loses a session mid-session (the child restarted and the resume fails), a new session takes its place, its id is stored, and the next turn sends valet's `reseed` content.
 - Models and effort are grok's ACP config options `model` and `reasoning_effort`. `listModels` reads grok's model list (context window, efforts lowest first). The default effort is the one grok runs when none is picked (`[models] default_reasoning_effort` in `~/.grok/config.toml`), and an unset effort leaves it alone.
 - Abort sends `session/cancel`; the child stays up. `compact()` sends `/compact`, which takes no instructions.
 - Idle sessions are closed (`session/close`) after `idleCloseMs` and resumed by the next prompt.

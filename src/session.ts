@@ -7,7 +7,7 @@ import type {
   ModelContent,
   ModelOptions,
 } from "@valethq/sdk";
-import type { AcpClient, Obj } from "./acp";
+import type { AcpClient, Guard, Obj } from "./acp";
 import { drainState, mapStop, mapUpdate, newUpdateState } from "./events";
 import { currentValue, effortValue, optionValues } from "./models";
 
@@ -26,6 +26,10 @@ export interface SessionInit {
   idleCloseMs: number;
   log: Logger;
   blobPath(id: string): string;
+  /** Guards the session's tool calls; registered again when the session is replaced. */
+  guard: Guard;
+  /** The session was replaced by a new grok session; valet stores its id as the resumeId. */
+  onNewId(id: string): void;
   onClose(): void;
 }
 
@@ -38,6 +42,8 @@ export class GrokSession implements AgentSession {
   private parked = false;
   private idleTimer?: ReturnType<typeof setTimeout>;
   private lastUsed?: number;
+  /** The session was replaced before the next turn, so that turn sends valet's reseed content. */
+  private fresh = false;
   private effort?: string;
   private active?: {
     push(event: AgentEvent): void;
@@ -48,7 +54,13 @@ export class GrokSession implements AgentSession {
     this.reseeded = init.reseeded;
     this.generation = init.client.generation;
     this.effort = init.effort;
-    init.client.asker(init.id, (params) => this.askPermission(params));
+    this.attach();
+  }
+
+  /** Registers the guard and the permission asker under the current grok session id. */
+  private attach(): void {
+    this.init.client.guard(this.init.id, this.init.guard);
+    this.init.client.asker(this.init.id, (params) => this.askPermission(params));
   }
 
   get options(): unknown {
@@ -86,18 +98,31 @@ export class GrokSession implements AgentSession {
       await this.setOption("reasoning_effort", effort);
   }
 
-  /** Reattaches after a child restart or an idle close; grok's session/resume skips the history replay. */
+  /**
+   * Reattaches after a child restart or an idle close; grok's session/resume skips the history replay. A session
+   * grok no longer has is replaced by a new one, and the next turn is reseeded.
+   */
   private async ready(): Promise<void> {
-    const { client, id, cwd } = this.init;
+    const { client, cwd, mcpServers, meta } = this.init;
     clearTimeout(this.idleTimer);
     await client.ensure();
     if (this.generation === client.generation && !this.parked) return;
-    const r = await client.request("session/resume", {
-      sessionId: id,
-      cwd,
-      mcpServers: this.init.mcpServers,
-      _meta: this.init.meta,
-    });
+    let r: Obj;
+    try {
+      r = await client.request("session/resume", { sessionId: this.init.id, cwd, mcpServers, _meta: meta });
+    } catch (e) {
+      this.init.log.warn("grok session/resume failed, starting a new session", {
+        resumeId: this.init.id,
+        error: String(e),
+      });
+      r = await client.request("session/new", { cwd, mcpServers, _meta: meta });
+      client.unguard(this.init.id);
+      client.unask(this.init.id);
+      this.init.id = String(r.sessionId);
+      this.attach();
+      this.init.onNewId(this.init.id);
+      this.fresh = true;
+    }
     this.init.configOptions = r.configOptions ?? this.init.configOptions;
     this.generation = client.generation;
     this.parked = false;
@@ -197,13 +222,15 @@ export class GrokSession implements AgentSession {
   }
 
   async *prompt(
-    input: { content: ModelContent[]; preamble?: string },
+    input: Parameters<AgentSession["prompt"]>[0],
     signal: AbortSignal,
   ): AsyncIterable<AgentEvent> {
     let blocks: Block[];
     try {
       await this.ready();
-      blocks = await this.promptBlocks(input);
+      const content = this.fresh && input.reseed ? await input.reseed() : input.content;
+      this.fresh = false;
+      blocks = await this.promptBlocks({ content, ...(input.preamble ? { preamble: input.preamble } : {}) });
     } catch (e) {
       yield { type: "finish", reason: "error", error: (e as Error).message };
       return;

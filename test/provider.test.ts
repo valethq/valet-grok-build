@@ -253,6 +253,23 @@ test("a crashed grok finishes the turn with an error and the next turn resumes o
   await s.close();
 }, 15_000);
 
+test("a session lost with its child is replaced, stored, and the next turn sends valet's reseed", async () => {
+  const h = harness();
+  const s = await h.provider.open(openOpts());
+  const before = s.resumeId;
+  await collect(s.prompt(input("crash and forget"), new AbortController().signal));
+  const reseed = async () => input("ping, with history").content;
+  const events = await collect(s.prompt({ ...input("hello"), reseed }, new AbortController().signal));
+  expect(events.at(-1)).toEqual({ type: "finish", reason: "stop" });
+  expect(s.resumeId).not.toBe(before);
+  expect(h.state["s1:grok-build"]).toEqual({ resumeId: s.resumeId });
+  const prompts = calls(h.logFile).filter((c) => c.method === "session/prompt");
+  expect(((prompts.at(-1)?.params.prompt ?? []) as { text: string }[]).map((b) => b.text)).toEqual([
+    "ping, with history",
+  ]);
+  await s.close();
+}, 15_000);
+
 test("compact sends /compact and closes the compaction pair", async () => {
   const h = harness();
   const s = await h.provider.open(openOpts());

@@ -1,5 +1,5 @@
 // A fake `grok agent stdio` whose message shapes were captured from grok 1.0.96 (see SPIKE.md).
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 
 const logFile = process.argv[process.argv.indexOf("--log") + 1];
 // biome-ignore lint/suspicious/noExplicitAny: loose JSON in a test fixture
@@ -57,6 +57,7 @@ const xnote = (sessionId: string, u: object) =>
   out({ jsonrpc: "2.0", method: "_x.ai/session_notification", params: { sessionId, update: u } });
 const text = (sessionId: string, kind: string, t: string) =>
   update(sessionId, { sessionUpdate: kind, content: { type: "text", text: t } });
+const lost = () => (existsSync(`${logFile}.lost`) ? readFileSync(`${logFile}.lost`, "utf8").split("\n") : []);
 const log = (m: Msg) => logFile && appendFileSync(logFile, `${JSON.stringify(m)}\n`);
 const content = (t: string) => [{ type: "content", content: { type: "text", text: t } }];
 const result = (stopReason: string, totalTokens = 1834) => ({
@@ -154,7 +155,11 @@ async function prompt(id: unknown, p: Msg) {
     );
   const input = p.prompt.map((b: Msg) => b.text ?? `[${b.type}]`).join(" ");
   out({ jsonrpc: "2.0", method: "_x.ai/queue/changed", params: { sessionId: sid, entries: [] } });
-  if (input.includes("crash")) process.exit(1);
+  if (input.includes("crash")) {
+    // "crash and forget": the session is gone from grok's store too.
+    if (input.includes("forget")) appendFileSync(`${logFile}.lost`, `${sid}\n`);
+    process.exit(1);
+  }
   if (input === "/compact") {
     if (current.get(sid)?.model === "grok-code-fast")
       return fail(id, -32603, "Internal error", { kind: "compact_failed", message: "rate limited" });
@@ -270,7 +275,10 @@ async function handle(m: Msg) {
       return reply(id, { sessionId, models: models(sessionId), configOptions: configOptions(sessionId) });
     }
     case "session/resume":
-      if (!String(params.sessionId).startsWith("01fake") && !String(params.sessionId).startsWith("01keep"))
+      if (
+        (!String(params.sessionId).startsWith("01fake") && !String(params.sessionId).startsWith("01keep")) ||
+        lost().includes(String(params.sessionId))
+      )
         return fail(id, -32603, "Path not found.", {
           detail: "No such file or directory (os error 2)",
           code: "FS_NOT_FOUND",

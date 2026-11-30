@@ -126,11 +126,6 @@ export function createProvider(ctx: PluginContext<GrokBuildConfig>): {
         id = String(r.sessionId);
         configOptions = r.configOptions;
       }
-      // The guard is in place before configure() can run anything in the session.
-      client.guard(
-        id,
-        toolGuard(opts.tools, server, () => denyTools(ctx)),
-      );
       const gs: GrokSession = new GrokSession({
         client,
         id,
@@ -144,6 +139,10 @@ export function createProvider(ctx: PluginContext<GrokBuildConfig>): {
         reseeded: id !== opts.resumeId && opts.resumeId !== undefined,
         log: ctx.log,
         blobPath: (blobId) => ctx.store.blobs.path(blobId),
+        // The session registers the guard before configure() can run anything in it.
+        guard: toolGuard(opts.tools, server, () => denyTools(ctx)),
+        onNewId: (newId) =>
+          ctx.store.sessions.setProviderState(opts.sessionId, PROVIDER_KEY, { resumeId: newId }),
         onClose: () => {
           sessions.delete(gs);
           tools.revoke(opts.sessionId);
