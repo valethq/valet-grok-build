@@ -54,4 +54,4 @@ Settings are this plugin's config (`plugins.valet-grok-build.config`). The UI ed
 
 ## Tests
 
-`bun test` runs against a fake grok (`test/fixtures/fake-grok.ts`) whose message shapes were captured from grok 1.0.96. A live test against the real `grok` is skipped unless `VALET_LIVE_GROK=1`; `VALET_LIVE_GROK_MODEL` picks the model. It sends two prompts, checks the reply, and checks that a shell call is refused by the gate.
+`bun test` runs against a fake grok (`test/fixtures/fake-grok.ts`) whose message shapes were captured from grok 1.0.96. A live test against the real `grok` is skipped unless `VALET_LIVE_GROK=1`; `VALET_LIVE_GROK_MODEL` picks the model. It sends two prompts, checks the reply, and checks that a shell call is refused by the gate. A second live test leaves an approval hanging with `hookTimeoutMs: 5000` and checks that valet denies it and ends the turn before grok would run it. `VALET_LIVE_GROK_COMMAND` (a JSON array) runs another grok binary.
