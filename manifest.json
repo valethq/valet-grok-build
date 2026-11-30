@@ -1,0 +1,129 @@
+{
+  "schema": 1,
+  "id": "valet-grok-build",
+  "name": "Grok Build",
+  "version": "0.1.0",
+  "description": "inference@1 agent provider grok-build over grok agent stdio (ACP).",
+  "valet": "^0.1.0",
+  "main": "./src/index.ts",
+  "provides": ["inference@1", "settings@2"],
+  "optionalRequires": ["transport@1"],
+  "settings": {
+    "sections": {
+      "inference": {
+        "icon": "grok",
+        "subsections": [
+          {
+            "id": "connection",
+            "label": "Connection",
+            "items": [
+              {
+                "id": "apiKey",
+                "label": "xAI API key",
+                "summary": "Optional, stored as a valet secret and passed to grok as XAI_API_KEY. Without one, grok uses its own login (grok login). Needs a valet restart.",
+                "input": {
+                  "type": "secret",
+                  "default": "${secret:xai_api_key}"
+                },
+                "apply": "restart"
+              },
+              {
+                "id": "idleCloseMs",
+                "label": "Close idle sessions after (ms)",
+                "summary": "The next prompt resumes the session. 0 keeps them open.",
+                "input": {
+                  "type": "duration",
+                  "min": 0,
+                  "default": 900000
+                },
+                "advanced": true
+              }
+            ]
+          },
+          {
+            "id": "behaviour",
+            "label": "Behaviour",
+            "items": [
+              {
+                "id": "utilityModel",
+                "label": "Utility model",
+                "summary": "Model and effort for small side jobs such as naming sessions. No model turns them off.",
+                "input": {
+                  "type": "group",
+                  "layout": "row",
+                  "inputs": [
+                    {
+                      "id": "model",
+                      "type": "ref",
+                      "label": "Model",
+                      "placeholder": "Off",
+                      "options": {
+                        "from": "models"
+                      }
+                    },
+                    {
+                      "id": "effort",
+                      "type": "select",
+                      "label": "Effort",
+                      "options": {
+                        "from": "efforts",
+                        "args": {
+                          "model": {
+                            "$": "utilityModel.model"
+                          }
+                        }
+                      },
+                      "when": {
+                        "set": "utilityModel.model"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "id": "tools",
+            "label": "Tools",
+            "items": [
+              {
+                "id": "gateTools",
+                "label": "Gate tools through valet",
+                "summary": "Asks valet's tool.call gate before every grok tool call (a grok client hook). Applies to sessions opened after the change.",
+                "input": {
+                  "type": "bool",
+                  "default": true
+                }
+              },
+              {
+                "id": "denyTools",
+                "label": "Denied tools",
+                "summary": "grok tool names valet always refuses, e.g. run_terminal_command. Needs the gate on.",
+                "input": {
+                  "type": "tags"
+                },
+                "advanced": true
+              }
+            ]
+          },
+          {
+            "id": "runtime",
+            "label": "Runtime",
+            "items": [
+              {
+                "id": "command",
+                "label": "ACP command",
+                "summary": "Command used to start the grok ACP child. Default: grok --no-auto-update agent stdio. Needs a valet restart.",
+                "input": {
+                  "type": "tags"
+                },
+                "advanced": true,
+                "apply": "restart"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}
