@@ -46,6 +46,7 @@ export class GrokSession implements AgentSession {
   private lastUsed?: number;
   /** The session was replaced before the next turn, so that turn sends valet's reseed content. */
   private fresh = false;
+  private preamble?: string;
   private effort?: string;
   private active?: {
     push(event: AgentEvent): void;
@@ -245,10 +246,13 @@ export class GrokSession implements AgentSession {
   ): AsyncIterable<AgentEvent> {
     let blocks: Block[];
     try {
+      if (input.preamble) this.preamble = input.preamble;
       await this.ready();
-      const content = this.fresh && input.reseed ? await input.reseed() : input.content;
+      const fresh = this.fresh;
+      const content = fresh && input.reseed ? await input.reseed() : input.content;
+      const preamble = input.preamble ?? (fresh ? this.preamble : undefined);
       this.fresh = false;
-      blocks = await this.promptBlocks({ content, ...(input.preamble ? { preamble: input.preamble } : {}) });
+      blocks = await this.promptBlocks({ content, ...(preamble ? { preamble } : {}) });
     } catch (e) {
       yield { type: "finish", reason: "error", error: (e as Error).message };
       return;

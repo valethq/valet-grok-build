@@ -314,6 +314,7 @@ test("a session lost with its child is replaced, stored, and the next turn sends
   const h = harness();
   const s = await h.provider.open(openOpts());
   const before = s.resumeId;
+  await collect(s.prompt({ ...input("ping"), preamble: "persona" }, new AbortController().signal));
   await collect(s.prompt(input("crash and forget"), new AbortController().signal));
   const reseed = async () => input("ping, with history").content;
   const events = await collect(s.prompt({ ...input("hello"), reseed }, new AbortController().signal));
@@ -322,6 +323,7 @@ test("a session lost with its child is replaced, stored, and the next turn sends
   expect(h.state["s1:grok-build"]).toEqual({ resumeId: s.resumeId });
   const prompts = calls(h.logFile).filter((c) => c.method === "session/prompt");
   expect(((prompts.at(-1)?.params.prompt ?? []) as { text: string }[]).map((b) => b.text)).toEqual([
+    "persona",
     "ping, with history",
   ]);
   await s.close();
