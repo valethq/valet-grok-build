@@ -28,6 +28,8 @@ export interface SessionInit {
   blobPath(id: string): string;
   /** Guards the session's tool calls; registered again when the session is replaced. */
   guard: Guard;
+  /** The hook timeout registered with grok (`gateMeta`); valet answers before it runs out. */
+  hookTimeoutMs: number;
   /** The session was replaced by a new grok session; valet stores its id as the resumeId. */
   onNewId(id: string): void;
   onClose(): void;
@@ -48,6 +50,8 @@ export class GrokSession implements AgentSession {
   private active?: {
     push(event: AgentEvent): void;
     asks: Set<(response: AgentInteractionResponse) => void>;
+    /** Set when a tool check failed closed; the turn finishes with this error. */
+    failure?: string;
   };
 
   constructor(private init: SessionInit) {
@@ -59,8 +63,22 @@ export class GrokSession implements AgentSession {
 
   /** Registers the guard and the permission asker under the current grok session id. */
   private attach(): void {
-    this.init.client.guard(this.init.id, this.init.guard);
+    this.init.client.guard(this.init.id, this.init.guard, this.init.hookTimeoutMs, (reason) =>
+      this.failClosed(reason),
+    );
     this.init.client.asker(this.init.id, (params) => this.askPermission(params));
+  }
+
+  /** A tool check valet could not answer: grok got a deny, and the turn is cancelled and ends with the reason. */
+  private failClosed(reason: string): void {
+    const active = this.active;
+    if (active && !active.failure) {
+      active.failure = reason;
+      active.push({ type: "notice", level: "error", text: reason });
+    }
+    try {
+      this.init.client.notify("session/cancel", { sessionId: this.init.id });
+    } catch {}
   }
 
   get options(): unknown {
@@ -261,7 +279,8 @@ export class GrokSession implements AgentSession {
       wake?.();
     };
     const asks = new Set<(response: AgentInteractionResponse) => void>();
-    this.active = { push, asks };
+    const active: NonNullable<GrokSession["active"]> = { push, asks };
+    this.active = active;
     client.listen(id, (u) => {
       for (const e of mapUpdate(u, state)) push(e);
     });
@@ -291,12 +310,13 @@ export class GrokSession implements AgentSession {
           for (const e of drainState(state)) push(e);
           const stop = mapStop(r.stopReason);
           if (stop.reason === "error") closeCompaction(stop.error ?? "compaction failed");
-          push({ type: "finish", ...stop });
+          if (active.failure) push({ type: "finish", reason: "error", error: active.failure });
+          else push({ type: "finish", ...stop });
         },
         (e: Error) => {
           for (const ev of drainState(state)) push(ev);
           closeCompaction(e.message);
-          push({ type: "finish", reason: "error", error: e.message });
+          push({ type: "finish", reason: "error", error: active.failure ?? e.message });
         },
       )
       .finally(() => {
@@ -315,7 +335,7 @@ export class GrokSession implements AgentSession {
       this.lastUsed = state.contextTokens;
       signal.removeEventListener("abort", cancel);
       client.unlisten(id);
-      if (this.active?.asks === asks) this.active = undefined;
+      if (this.active === active) this.active = undefined;
       for (const respond of asks) respond({ type: "option", optionId: "deny" });
       asks.clear();
       this.scheduleIdle();

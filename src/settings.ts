@@ -1,5 +1,11 @@
 import type { ModelInfo, Option, PluginContext } from "@valethq/sdk";
-import { DEFAULT_IDLE_CLOSE_MS, type Effort, type GrokBuildConfig } from "./config";
+import {
+  DEFAULT_HOOK_TIMEOUT_MS,
+  DEFAULT_IDLE_CLOSE_MS,
+  type Effort,
+  type GrokBuildConfig,
+  HOOK_TIMEOUT_RANGE,
+} from "./config";
 
 type Ctx = PluginContext<GrokBuildConfig>;
 
@@ -8,6 +14,13 @@ export const apiKey = (ctx: Ctx): string | undefined => ctx.config?.apiKey?.trim
 
 /** On by default: every grok tool call is checked by valet's tool.call gate before it runs. */
 export const gateTools = (ctx: Ctx): boolean => ctx.config?.gateTools ?? true;
+
+/** grok's wait for a tool check, clamped to what grok accepts. */
+export function hookTimeoutMs(ctx: Ctx): number {
+  const v = ctx.config?.hookTimeoutMs;
+  if (typeof v !== "number" || !Number.isFinite(v)) return DEFAULT_HOOK_TIMEOUT_MS;
+  return Math.min(HOOK_TIMEOUT_RANGE.max, Math.max(HOOK_TIMEOUT_RANGE.min, v));
+}
 
 export const denyTools = (ctx: Ctx): string[] => ctx.config?.denyTools ?? [];
 

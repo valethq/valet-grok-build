@@ -11,7 +11,7 @@ import { AcpClient, type Guard, gateMeta, type Obj } from "./acp";
 import { type GrokBuildConfig, spawnCommand } from "./config";
 import { modelLister, toModelInfos } from "./models";
 import { GrokSession } from "./session";
-import { apiKey, denyTools, gateTools, idleCloseMs } from "./settings";
+import { apiKey, denyTools, gateTools, hookTimeoutMs, idleCloseMs } from "./settings";
 import { createUtility } from "./utility";
 
 export const PROVIDER_KEY = "grok-build";
@@ -101,7 +101,8 @@ export function createProvider(ctx: PluginContext<GrokBuildConfig>): {
       await client.ensure();
       const server = serverName(opts.sessionId);
       const mcpServers = [acpMcpServer({ ...tools.expose(opts.sessionId, opts.tools), name: server })];
-      const meta = gateTools(ctx) ? gateMeta() : {};
+      const hookTimeout = hookTimeoutMs(ctx);
+      const meta = gateTools(ctx) ? gateMeta(hookTimeout) : {};
       let id: string | undefined;
       let configOptions: unknown;
       if (opts.resumeId && client.resumeSupported) {
@@ -141,6 +142,7 @@ export function createProvider(ctx: PluginContext<GrokBuildConfig>): {
         blobPath: (blobId) => ctx.store.blobs.path(blobId),
         // The session registers the guard before configure() can run anything in it.
         guard: toolGuard(opts.tools, server, () => denyTools(ctx)),
+        hookTimeoutMs: hookTimeout,
         onNewId: (newId) =>
           ctx.store.sessions.setProviderState(opts.sessionId, PROVIDER_KEY, { resumeId: newId }),
         onClose: () => {

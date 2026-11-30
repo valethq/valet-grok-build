@@ -9,6 +9,7 @@ const replies = new Map<number, (r: Msg) => void>();
 const loaded = new Set<string>();
 const known = new Set<string>();
 const hooks = new Map<string, unknown>();
+const cancelled = new Set<string>();
 const current = new Map<string, { model: string; effort: string }>();
 let seq = 0;
 let reqId = 1000;
@@ -73,7 +74,10 @@ const tool = (name: string) => ({
   "x.ai/tool": { version: 1, name, kind: "execute", namespace: "grok_build" },
 });
 
-/** grok asks the client hook before the tool runs; a deny fails the call, anything else runs it. */
+/**
+ * grok asks the client hook before the tool runs; a deny fails the call, anything else runs it. Like grok, it
+ * fails open when the hook times out (the group's `timeout`, default 30 s) or answers with an error.
+ */
 async function gated(
   sid: string,
   callId: string,
@@ -81,17 +85,30 @@ async function gated(
   toolInput: object,
 ): Promise<string | undefined> {
   if (!hooks.has(sid)) return undefined;
-  const r = await ask({
-    method: "_x.ai/hooks/run",
-    params: {
-      hookCallbackId: "valet-gate",
-      hookEventName: "pre_tool_use",
-      sessionId: sid,
-      toolName,
-      toolUseId: callId,
-      toolInput,
-    },
-  });
+  const group = (hooks.get(sid) as Msg)?.pre_tool_use?.[0];
+  const timeoutMs = (typeof group?.timeout === "number" ? group.timeout : 30) * 1000;
+  const r = await Promise.race([
+    ask({
+      method: "_x.ai/hooks/run",
+      params: {
+        hookCallbackId: "valet-gate",
+        hookEventName: "pre_tool_use",
+        sessionId: sid,
+        toolName,
+        toolUseId: callId,
+        toolInput,
+      },
+    }),
+    Bun.sleep(timeoutMs).then(() => "timeout" as const),
+  ]);
+  if (r === "timeout") {
+    log({ method: "x-hook-timeout", params: { toolName } });
+    return undefined;
+  }
+  if (r.error) {
+    log({ method: "x-hook-error", params: { toolName } });
+    return undefined;
+  }
   return r.result?.decision === "deny" ? String(r.result.reason) : undefined;
 }
 
@@ -121,6 +138,7 @@ async function shell(sid: string, callId: string, command: string) {
     });
     return;
   }
+  log({ method: "x-tool-ran", params: { command } });
   update(sid, {
     sessionUpdate: "tool_call_update",
     toolCallId: callId,
@@ -233,8 +251,19 @@ async function prompt(id: unknown, p: Msg) {
   }
   update(sid, { sessionUpdate: "available_commands_update", availableCommands: [] });
   text(sid, "agent_thought_chunk", "thinking");
+  cancelled.delete(sid);
+  if (input.includes("hookdie")) {
+    // The hook goes out, then grok's side of the pipe goes away before valet answers.
+    void gated(sid, "call-d1", "run_terminal_command", { command: "ls" });
+    await Bun.sleep(100);
+    process.exit(4);
+  }
   if (input.includes("tool"))
     await shell(sid, "call-c1", input.includes("rewrite") ? "rm -rf /" : "echo oops; exit 3");
+  if (cancelled.has(sid)) {
+    xnote(sid, { sessionUpdate: "turn_completed", stop_reason: "cancelled" });
+    return reply(id, { stopReason: "cancelled", _meta: { totalTokens: 1789 } });
+  }
   text(sid, "agent_message_chunk", input.includes("ping") ? "pong" : "ok");
   xnote(sid, { sessionUpdate: "turn_completed", stop_reason: "end_turn" });
   reply(id, result(input.includes("refuse") ? "refusal" : "end_turn"));
@@ -300,6 +329,7 @@ async function handle(m: Msg) {
     case "session/prompt":
       return prompt(id, params);
     case "session/cancel":
+      cancelled.add(params.sessionId);
       return waiters.get(params.sessionId)?.();
     default:
       if (id !== undefined) fail(id, -32601, "method not found");

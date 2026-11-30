@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { hookDeadline } from "../src/acp";
 import { mapStop, mapUpdate, newUpdateState } from "../src/events";
 import { effortValue, toModelInfos } from "../src/models";
 
@@ -37,4 +38,9 @@ test("an effort is sent only when the model offers it", () => {
 test("a model list without models is empty", () => {
   expect(toModelInfos(undefined, true)).toEqual([]);
   expect(toModelInfos({ availableModels: [{ name: "no id" }] }, true)).toEqual([]);
+});
+
+test("valet answers a tool check before grok's hook timeout runs out", () => {
+  expect(hookDeadline(120_000)).toBe(115_000);
+  expect(hookDeadline(5_000)).toBe(3_750);
 });

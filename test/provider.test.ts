@@ -58,7 +58,7 @@ test("opens a session with valet's MCP server and the gate hook, and stores the 
   const server = ((created?.params.mcpServers ?? []) as Record<string, unknown>[])[0];
   expect(server).toMatchObject({ type: "http", name: "valet-s1" });
   expect(created?.params._meta).toEqual({
-    "x.ai/hooks": { pre_tool_use: [{ hookCallbackIds: ["valet-gate"] }] },
+    "x.ai/hooks": { pre_tool_use: [{ hookCallbackIds: ["valet-gate"], timeout: 120 }] },
   });
   expect(h.state["s1:grok-build"]).toEqual({ resumeId: s.resumeId });
   const set = calls(h.logFile).filter((c) => c.method === "session/set_config_option");
@@ -138,6 +138,63 @@ test("a gate denial stops the call before grok runs it", async () => {
   expect(byType(events, "tool-update").some((e) => e.status === "running")).toBe(false);
   await s.close();
 });
+
+test("an approval that outlasts grok's hook timeout is denied before grok fails open, and the turn ends", async () => {
+  const h = harness({ hookTimeoutMs: 5000 });
+  const tools: ToolSurface = { ...noTools, authorize: () => new Promise(() => {}) };
+  const s = await h.provider.open(openOpts({ tools }));
+  const created = calls(h.logFile).find((c) => c.method === "session/new");
+  expect(created?.params._meta).toEqual({
+    "x.ai/hooks": { pre_tool_use: [{ hookCallbackIds: ["valet-gate"], timeout: 5 }] },
+  });
+  const events = await collect(s.prompt(input("tool"), new AbortController().signal));
+  const methods = calls(h.logFile).map((c) => c.method);
+  expect(methods).not.toContain("x-hook-timeout");
+  expect(methods).not.toContain("x-tool-ran");
+  expect(methods).toContain("session/cancel");
+  const reason = "valet's approval for run_terminal_command did not arrive in time";
+  expect(byType(events, "notice").map((e) => e.text)).toContain(reason);
+  expect(byType(events, "tool-end")[0]).toMatchObject({ status: "error", output: `Hook denied: ${reason}` });
+  expect(events.at(-1)).toEqual({ type: "finish", reason: "error", error: reason });
+  await s.close();
+}, 15_000);
+
+test("a gate that throws answers deny, never an error grok would fail open on", async () => {
+  const h = harness();
+  const tools: ToolSurface = {
+    ...noTools,
+    authorize: async () => {
+      throw new Error("policy store offline");
+    },
+  };
+  const s = await h.provider.open(openOpts({ tools }));
+  const events = await collect(s.prompt(input("tool"), new AbortController().signal));
+  const methods = calls(h.logFile).map((c) => c.method);
+  expect(methods).not.toContain("x-hook-error");
+  expect(methods).not.toContain("x-tool-ran");
+  expect(byType(events, "tool-end")[0]?.output).toBe(
+    "Hook denied: valet's gate failed: policy store offline",
+  );
+  await s.close();
+});
+
+test("a tool check valet can't deliver to grok fails closed", async () => {
+  const h = harness();
+  const tools: ToolSurface = {
+    ...noTools,
+    authorize: async (_n, i) => {
+      await Bun.sleep(300);
+      return { input: i };
+    },
+  };
+  const s = await h.provider.open(openOpts({ tools }));
+  const events = await collect(s.prompt(input("hookdie"), new AbortController().signal));
+  expect(events.at(-1)).toMatchObject({ type: "finish", reason: "error" });
+  await Bun.sleep(400);
+  expect(calls(h.logFile).map((c) => c.method)).not.toContain("x-tool-ran");
+  expect(h.logs.some((l) => l.msg === "grok tool check failed closed")).toBe(true);
+  await s.close();
+}, 15_000);
 
 test("a rewritten input is refused, because grok can't run it", async () => {
   const h = harness();

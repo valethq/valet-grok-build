@@ -96,6 +96,18 @@
                 }
               },
               {
+                "id": "hookTimeoutMs",
+                "label": "Tool check timeout (ms)",
+                "summary": "How long grok waits for valet's answer before a tool call. grok runs the call when this runs out, so valet denies it and ends the turn a little before. 5 s to 10 min. Applies to sessions opened after the change.",
+                "input": {
+                  "type": "duration",
+                  "min": 5000,
+                  "max": 600000,
+                  "default": 120000
+                },
+                "advanced": true
+              },
+              {
                 "id": "denyTools",
                 "label": "Denied tools",
                 "summary": "grok tool names valet always refuses, e.g. run_terminal_command. Needs the gate on.",

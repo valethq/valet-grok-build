@@ -6,6 +6,12 @@ export type Guard = (call: { name: string; input: unknown; callId: string }) => 
 /** Asks the user through the session turn stream; unresolved when no turn can render the request. */
 export type PermissionAsker = (params: Obj) => Promise<AgentInteractionResponse>;
 type Pending = { resolve(v: Obj): void; reject(e: Error): void };
+/** Called when valet could not answer grok's tool check in time; the session ends its turn. */
+export type FailClosed = (reason: string) => void;
+
+/** How long before grok's hook timeout valet stops waiting and denies, so grok never fails open. */
+export const hookDeadline = (timeoutMs: number): number =>
+  timeoutMs - Math.min(5000, Math.floor(timeoutMs / 4));
 type Proc = Bun.Subprocess<"pipe", "pipe", "ignore">;
 
 export interface AcpOptions {
@@ -18,9 +24,12 @@ export interface AcpOptions {
 /** The callback id valet registers for grok's `pre_tool_use` client hook. */
 export const GATE_HOOK_ID = "valet-gate";
 
-/** `_meta` for session/new and session/resume: grok asks valet (`x.ai/hooks/run`) before every tool call. */
-export const gateMeta = (): Obj => ({
-  "x.ai/hooks": { pre_tool_use: [{ hookCallbackIds: [GATE_HOOK_ID] }] },
+/**
+ * `_meta` for session/new and session/resume: grok asks valet (`x.ai/hooks/run`) before every tool call, and
+ * waits up to `timeoutMs` (grok takes seconds, at most 600) before it fails open.
+ */
+export const gateMeta = (timeoutMs: number): Obj => ({
+  "x.ai/hooks": { pre_tool_use: [{ hookCallbackIds: [GATE_HOOK_ID], timeout: timeoutMs / 1000 }] },
 });
 
 // grok sends its own notifications and requests with a leading underscore (`_x.ai/...`).
@@ -43,7 +52,8 @@ export class AcpClient {
   private nextId = 1;
   private pending = new Map<number, Pending>();
   private listeners = new Map<string, (update: Obj) => void>();
-  private guards = new Map<string, Guard>();
+  private guards = new Map<string, { guard: Guard; timeoutMs: number }>();
+  private failClosed = new Map<string, FailClosed>();
   private askers = new Map<string, PermissionAsker>();
   private delay = MIN_DELAY;
   private retryAt = 0;
@@ -65,13 +75,18 @@ export class AcpClient {
     this.listeners.delete(sessionId);
   }
 
-  /** Asked before each tool call in the session (the client hook, or a permission request). */
-  guard(sessionId: string, fn: Guard): void {
-    this.guards.set(sessionId, fn);
+  /**
+   * Asked before each tool call in the session (the client hook, or a permission request). `timeoutMs` is the
+   * hook timeout the session registered with grok; `onFail` ends the turn when valet can't answer in time.
+   */
+  guard(sessionId: string, fn: Guard, timeoutMs: number, onFail?: FailClosed): void {
+    this.guards.set(sessionId, { guard: fn, timeoutMs });
+    if (onFail) this.failClosed.set(sessionId, onFail);
   }
 
   unguard(sessionId: string): void {
     this.guards.delete(sessionId);
+    this.failClosed.delete(sessionId);
   }
 
   asker(sessionId: string, fn: PermissionAsker): void {
@@ -241,7 +256,15 @@ export class AcpClient {
     const reply = (body: Obj) => this.write({ jsonrpc: "2.0", id, ...body });
     const failed = (error: unknown) => reply({ error: { code: -32603, message: String(error) } });
     if (xai(method) === "x.ai/hooks/run") {
-      this.hook(params).then((result) => reply({ result }), failed);
+      const sessionId = String(params.sessionId ?? "");
+      // A JSON-RPC error makes grok fail open, so the hook always answers with a decision.
+      void this.hook(params).then((result) => {
+        try {
+          reply({ result });
+        } catch (e) {
+          this.fail(sessionId, `valet could not answer grok's tool check: ${String(e)}`);
+        }
+      });
     } else if (method === "session/request_permission") {
       this.decide(params).then((outcome) => reply({ result: { outcome } }), failed);
     } else {
@@ -249,17 +272,40 @@ export class AcpClient {
     }
   }
 
-  /** grok's client hook: an empty result lets the call run, `decision: "deny"` refuses it. */
+  /** Ends the session's turn because a tool check could not be answered; grok would otherwise run the call. */
+  private fail(sessionId: string, reason: string): void {
+    this.opts.log.warn("grok tool check failed closed", { sessionId, reason });
+    this.failClosed.get(sessionId)?.(reason);
+  }
+
+  /**
+   * grok's client hook: an empty result lets the call run, `decision: "deny"` refuses it. grok fails open when the
+   * hook times out or errors, so valet denies before grok's timeout and ends the turn itself.
+   */
   private async hook(params: Obj): Promise<Obj> {
     if (params.hookEventName !== "pre_tool_use") return {};
-    const guard = this.guards.get(String(params.sessionId ?? ""));
+    const sessionId = String(params.sessionId ?? "");
+    const entry = this.guards.get(sessionId);
     // No guard means the session is closing or unknown to valet: refuse rather than run unchecked.
-    if (!guard) return { decision: "deny", reason: "valet has no open session for this call" };
-    const denial = await guard({
-      name: String(params.toolName ?? "tool"),
-      input: params.toolInput ?? {},
-      callId: String(params.toolUseId ?? ""),
+    if (!entry) return { decision: "deny", reason: "valet has no open session for this call" };
+    const late = Symbol("late");
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<typeof late>((r) => {
+      timer = setTimeout(() => r(late), hookDeadline(entry.timeoutMs));
     });
+    const verdict = entry
+      .guard({
+        name: String(params.toolName ?? "tool"),
+        input: params.toolInput ?? {},
+        callId: String(params.toolUseId ?? ""),
+      })
+      .catch((e: Error) => `valet's gate failed: ${e.message}`);
+    const denial = await Promise.race([verdict, deadline]).finally(() => clearTimeout(timer));
+    if (denial === late) {
+      const reason = `valet's approval for ${String(params.toolName ?? "a tool")} did not arrive in time`;
+      this.fail(sessionId, reason);
+      return { decision: "deny", reason };
+    }
     if (denial === undefined) return {};
     this.opts.log.info("grok tool call denied by valet", { tool: params.toolName, reason: denial });
     return { decision: "deny", reason: denial };
@@ -270,7 +316,7 @@ export class AcpClient {
     const sessionId = String(params.sessionId ?? "");
     const toolCall = (params.toolCall ?? {}) as Obj;
     const options = (params.options ?? []) as { optionId: string; kind: string }[];
-    const denial = await this.guards.get(sessionId)?.({
+    const denial = await this.guards.get(sessionId)?.guard({
       name: String(toolCall.title ?? toolCall.kind ?? "tool"),
       input: toolCall.rawInput ?? {},
       callId: String(toolCall.toolCallId ?? ""),

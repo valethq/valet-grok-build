@@ -30,26 +30,27 @@ Sign in once with `grok login` (`grok login --device-auth` over SSH). The plugin
 
 ## Tool gating
 
-grok's ACP agent does not ask the client before running tools (see `SPIKE.md`), so the plugin registers a grok client hook on every session: grok sends `_x.ai/hooks/run` before each tool call and valet answers it.
+grok's ACP agent only asks the client (`session/request_permission`) when its own policy says ask, and local allow rules (including ones grok imports from `~/.claude/settings.json`) can skip that silently (see `SPIKE.md`). So the plugin registers a grok client hook on every session: grok sends `_x.ai/hooks/run` before each tool call and valet answers it.
 
 - Every grok built-in tool goes through valet's `tool.call` gate (`ToolSurface.authorize`). A denial blocks the call before it runs. grok can't take a rewritten input, so a policy that rewrites one is refused.
 - `denyTools` names grok tools valet always refuses, e.g. `run_terminal_command`.
 - Valet's own tools reach grok over MCP as `valet-<sessionId>`. Their calls skip the hook, because `ToolSurface.call` gates them; another session's server name does not.
-- grok fails the hook **open** if valet doesn't answer in time or the transport fails. The timeout is not known.
+- grok fails the hook **open** (runs the call) when it times out, gets an error reply, or loses the transport. The plugin closes that gap itself: it registers the hook with an explicit timeout (`hookTimeoutMs`, default 2 min, grok caps it at 10 min), answers `deny` a little before that runs out (5 s, or a quarter of a short timeout), sends `session/cancel`, and ends the turn with an error. A gate that throws is answered as a deny, never as an error. If the deny can't be written to grok, the turn is cancelled and ends with an error.
 - Set `gateTools` to `false` to let grok run its tools unchecked.
 
 ## Config
 
 Settings are this plugin's config (`plugins.valet-grok-build.config`). The UI edits them through core.
 
-| Key            | Meaning                                                                                         |
-| -------------- | ----------------------------------------------------------------------------------------------- |
-| `apiKey`       | Optional xAI API key (`${secret:xai_api_key}`), passed as `XAI_API_KEY`. Needs a restart.       |
-| `gateTools`    | Default `true`. Ask valet's gate before every grok tool call. Applies to sessions opened after. |
-| `denyTools`    | grok tool names valet always refuses.                                                           |
-| `idleCloseMs`  | Default 900000; `0` never closes.                                                               |
-| `utilityModel` | `{ model, effort }` for side jobs such as naming sessions. Unset (the default) turns them off.  |
-| `command`      | ACP child command. Default `["grok", "--no-auto-update", "agent", "stdio"]`. Needs a restart.   |
+| Key             | Meaning                                                                                                                                                 |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apiKey`        | Optional xAI API key (`${secret:xai_api_key}`), passed as `XAI_API_KEY`. Needs a restart.                                                               |
+| `gateTools`     | Default `true`. Ask valet's gate before every grok tool call. Applies to sessions opened after.                                                         |
+| `hookTimeoutMs` | Default 120000 (5000 to 600000). How long grok waits for the gate. valet denies and ends the turn before it runs out. Applies to sessions opened after. |
+| `denyTools`     | grok tool names valet always refuses.                                                                                                                   |
+| `idleCloseMs`   | Default 900000; `0` never closes.                                                                                                                       |
+| `utilityModel`  | `{ model, effort }` for side jobs such as naming sessions. Unset (the default) turns them off.                                                          |
+| `command`       | ACP child command. Default `["grok", "--no-auto-update", "agent", "stdio"]`. Needs a restart.                                                           |
 
 ## Tests
 

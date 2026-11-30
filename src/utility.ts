@@ -1,7 +1,7 @@
 import { tmpdir } from "node:os";
 import type { PluginContext, UtilityModel } from "@valethq/sdk";
 import { type AcpClient, gateMeta } from "./acp";
-import type { GrokBuildConfig } from "./config";
+import { DEFAULT_HOOK_TIMEOUT_MS, type GrokBuildConfig } from "./config";
 import { GrokSession } from "./session";
 import { utilityModel } from "./settings";
 
@@ -17,7 +17,7 @@ export function createUtility(ctx: PluginContext<GrokBuildConfig>, client: AcpCl
       const { model, effort } = picked;
       const cwd = tmpdir();
       await client.ensure();
-      const meta = gateMeta();
+      const meta = gateMeta(DEFAULT_HOOK_TIMEOUT_MS);
       const created = await client.request("session/new", { cwd, mcpServers: [], _meta: meta });
       const id = String(created.sessionId);
       const session = new GrokSession({
@@ -34,6 +34,7 @@ export function createUtility(ctx: PluginContext<GrokBuildConfig>, client: AcpCl
         log: ctx.log,
         blobPath: (blobId) => ctx.store.blobs.path(blobId),
         guard: async () => "side jobs run without tools",
+        hookTimeoutMs: DEFAULT_HOOK_TIMEOUT_MS,
         onNewId: () => {},
         onClose: () => {},
       });
