@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
 import type { ModelInfo, Option, PluginContext } from "@valethq/sdk";
 import {
   DEFAULT_HOOK_TIMEOUT_MS,
@@ -39,7 +41,11 @@ export function utilityModel(ctx: Ctx): { model: string; effort?: Effort } | und
 }
 
 /** settings@2: model and effort pickers for the Utility model setting. */
-export function registerSettings(ctx: Ctx, listModels: () => Promise<ModelInfo[]>): void {
+export function registerSettings(
+  ctx: Ctx,
+  listModels: () => Promise<ModelInfo[]>,
+  reloadModels: () => Promise<void>,
+): void {
   ctx.scopes.define({ name: "settings", version: 2, cardinality: "many" });
   ctx.scopes.provide("settings", {
     options: {
@@ -48,5 +54,20 @@ export function registerSettings(ctx: Ctx, listModels: () => Promise<ModelInfo[]
       efforts: async ({ model }): Promise<Option[]> =>
         ((await listModels()).find((m) => m.id === model)?.efforts ?? []).map((e) => ({ value: e })),
     },
+    views: {
+      async auth() {
+        if (apiKey(ctx) || process.env.XAI_API_KEY?.trim())
+          return { text: "Grok API key configured", tone: "good" };
+        const home = process.env.GROK_HOME?.trim() || join(homedir(), ".grok");
+        const authPath = process.env.GROK_AUTH_PATH?.trim() || join(home, "auth.json");
+        const cached = await Bun.file(authPath)
+          .exists()
+          .catch(() => false);
+        return cached
+          ? { text: "Grok CLI credentials found", tone: "good" }
+          : { text: "Grok sign-in is managed by the CLI. Run grok login to sign in.", tone: "normal" };
+      },
+    },
+    actions: { reloadModels },
   });
 }

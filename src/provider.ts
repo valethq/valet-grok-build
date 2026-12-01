@@ -49,6 +49,7 @@ export function toolGuard(tools: ToolSurface, server: string, deny: () => string
 
 export function createProvider(ctx: PluginContext<GrokBuildConfig>): {
   provider: AgentProvider;
+  reloadModels(): Promise<void>;
   dispose(): void;
 } {
   const cfg = () => ctx.config ?? {};
@@ -59,17 +60,9 @@ export function createProvider(ctx: PluginContext<GrokBuildConfig>): {
     log: ctx.log,
   });
   const spawned = (c: GrokBuildConfig) => JSON.stringify([c.command, c.apiKey ?? ""]);
-  const spawnDrift = "command and apiKey can't change while valet runs";
-  // The ACP child is spawned once: refuse a save that changes how it starts, so applied config never
-  // drifts from what is running. The config file plus a restart still changes them.
-  ctx.onConfigCheck((next, prev) => {
-    if (spawned(next) !== spawned(prev))
-      throw new Error(`${spawnDrift}: set them in the config file and restart`);
-  });
-  // spec-gap: file reloads skip onConfigCheck; throwing here keeps applied config on what is running and
-  // flags restartRequired. Everything else is read from ctx.config when it is used.
   ctx.onConfigChange((next, prev) => {
-    if (spawned(next) !== spawned(prev)) throw new Error(`${spawnDrift}: restart valet to apply them`);
+    if (spawned(next) !== spawned(prev))
+      throw new Error("Restart Valet to apply changes to the Grok command and API key.");
   });
   const sessions = new Set<GrokSession>();
   const tools = toolEndpoint(ctx.http, {
@@ -78,9 +71,9 @@ export function createProvider(ctx: PluginContext<GrokBuildConfig>): {
     readBlob: (blobId) => Bun.file(ctx.store.blobs.path(blobId)).bytes(),
   });
   /** grok reports its models on initialize and on every session; a throwaway session is the last resort. */
-  const listModels = modelLister(async () => {
+  const listModels = modelLister(async (force) => {
     await client.ensure();
-    if (!client.models) {
+    if (force || !client.models) {
       const r = await client.request("session/new", { cwd: tmpdir(), mcpServers: [] });
       await client.release(String(r.sessionId));
     }
@@ -161,5 +154,11 @@ export function createProvider(ctx: PluginContext<GrokBuildConfig>): {
       return gs;
     },
   };
-  return { provider, dispose: () => client.dispose() };
+  return {
+    provider,
+    async reloadModels() {
+      await listModels(true);
+    },
+    dispose: () => client.dispose(),
+  };
 }

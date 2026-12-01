@@ -5,9 +5,9 @@ import { registerSettings } from "./settings";
 
 export default definePlugin<GrokBuildConfig>({
   activate(ctx) {
-    const { provider, dispose } = createProvider(ctx);
+    const { provider, reloadModels, dispose } = createProvider(ctx);
     ctx.onDispose(dispose);
     ctx.scopes.provide("inference", provider, { key: PROVIDER_KEY });
-    registerSettings(ctx, () => provider.listModels());
+    registerSettings(ctx, () => provider.listModels(), reloadModels);
   },
 });

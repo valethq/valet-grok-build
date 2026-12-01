@@ -61,11 +61,11 @@ export function effortValue(options: ModelOptions, available: string[]): string 
   return options.effort !== undefined && available.includes(options.effort) ? options.effort : undefined;
 }
 
-export function modelLister(source: () => Promise<ModelInfo[]>) {
+export function modelLister(source: (force: boolean) => Promise<ModelInfo[]>) {
   let cache: { at: number; models: ModelInfo[] } | undefined;
-  return async (): Promise<ModelInfo[]> => {
-    if (cache && Date.now() - cache.at < TTL_MS) return cache.models;
-    const models = await source();
+  return async (force = false): Promise<ModelInfo[]> => {
+    if (!force && cache && Date.now() - cache.at < TTL_MS) return cache.models;
+    const models = await source(force);
     if (models.length) cache = { at: Date.now(), models };
     return models;
   };

@@ -14,8 +14,9 @@
         "icon": "grok",
         "subsections": [
           {
-            "id": "connection",
-            "label": "Connection",
+            "id": "account",
+            "label": "Account",
+            "order": -2,
             "items": [
               {
                 "id": "apiKey",
@@ -27,59 +28,7 @@
                 },
                 "apply": "restart"
               },
-              {
-                "id": "idleCloseMs",
-                "label": "Close idle sessions after (ms)",
-                "summary": "The next prompt resumes the session. 0 keeps them open.",
-                "input": {
-                  "type": "duration",
-                  "min": 0,
-                  "default": 900000
-                },
-                "advanced": true
-              }
-            ]
-          },
-          {
-            "id": "behaviour",
-            "label": "Behaviour",
-            "items": [
-              {
-                "id": "utilityModel",
-                "label": "Utility model",
-                "summary": "Model and effort for small side jobs such as naming sessions. No model turns them off.",
-                "input": {
-                  "type": "group",
-                  "layout": "row",
-                  "inputs": [
-                    {
-                      "id": "model",
-                      "type": "ref",
-                      "label": "Model",
-                      "placeholder": "Off",
-                      "options": {
-                        "from": "models"
-                      }
-                    },
-                    {
-                      "id": "effort",
-                      "type": "select",
-                      "label": "Effort",
-                      "options": {
-                        "from": "efforts",
-                        "args": {
-                          "model": {
-                            "$": "utilityModel.model"
-                          }
-                        }
-                      },
-                      "when": {
-                        "set": "utilityModel.model"
-                      }
-                    }
-                  ]
-                }
-              }
+              { "type": "badge", "from": "auth" }
             ]
           },
           {
@@ -119,9 +68,63 @@
             ]
           },
           {
+            "id": "models",
+            "label": "Models",
+            "items": [
+              {
+                "id": "utilityModel",
+                "label": "Utility model",
+                "summary": "Model and effort for small side jobs such as naming sessions. No model turns them off.",
+                "input": {
+                  "type": "group",
+                  "layout": "row",
+                  "inputs": [
+                    {
+                      "id": "model",
+                      "type": "ref",
+                      "label": "Model",
+                      "placeholder": "Off",
+                      "options": {
+                        "from": "models"
+                      }
+                    },
+                    {
+                      "id": "effort",
+                      "type": "select",
+                      "label": "Effort",
+                      "options": {
+                        "from": "efforts",
+                        "args": {
+                          "model": {
+                            "$": "utilityModel.model"
+                          }
+                        }
+                      },
+                      "when": {
+                        "set": "utilityModel.model"
+                      }
+                    }
+                  ]
+                }
+              },
+              { "type": "action", "text": "Reload models", "action": "reloadModels" }
+            ]
+          },
+          {
             "id": "runtime",
             "label": "Runtime",
             "items": [
+              {
+                "id": "idleCloseMs",
+                "label": "Close idle sessions after (ms)",
+                "summary": "The next prompt resumes the session. 0 keeps them open.",
+                "input": {
+                  "type": "duration",
+                  "min": 0,
+                  "default": 900000
+                },
+                "advanced": true
+              },
               {
                 "id": "command",
                 "label": "ACP command",

@@ -421,10 +421,10 @@ test("the API key reaches grok as XAI_API_KEY", async () => {
   expect((calls(h.logFile)[0] as unknown as { xaiKey: string }).xaiKey).toBe("xai-test");
 });
 
-test("a save that changes the command or key is refused while valet runs", async () => {
+test("command and key changes require a restart", async () => {
   const h = harness();
   await expect(h.reconfigure({ ...h.ctx.config, command: ["grok", "agent", "stdio"] })).rejects.toThrow(
-    "can't change while valet runs",
+    "Restart Valet",
   );
   await h.reconfigure({ ...h.ctx.config, idleCloseMs: 1000 });
 });
